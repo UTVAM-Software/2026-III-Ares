@@ -96,6 +96,10 @@ DATABASES = {'default': {
     'PASSWORD':os.environ.get('DB_PASSWORD',''),
     'HOST':os.environ.get('DB_HOST','localhost'),
     'PORT':os.environ.get('DB_PORT','5432'),
+    # [MODIFICADO] Reutiliza la conexion a PostgreSQL hasta 60 s: el robot consulta varias veces
+    # por segundo y abrir una conexion nueva en cada consulta hacia lentas las respuestas.
+    'CONN_MAX_AGE':60,
+    'CONN_HEALTH_CHECKS':True,
 }}
 
 
