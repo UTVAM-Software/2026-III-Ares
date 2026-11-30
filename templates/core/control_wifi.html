@@ -1,7 +1,6 @@
 {% extends 'base.html' %}
 {# [NUEVO] Control WiFi del robot (sustituye a "Órdenes" en el menú).                 #}
 {# Cámara arriba y cruceta de control abajo. Siempre visible; solo se habilita para   #}
-{# [MODIFICADO] Control continuo: mantener presionado = moverse; soltar = parar.       #}
 {# el Administrador y el Operador responsable cuando hay una misión en curso.         #}
 
 {% block title %}Control WiFi - ARES{% endblock %}
@@ -12,8 +11,7 @@
   .wifi-pad { display:grid; grid-template-columns:repeat(3, 96px); grid-template-rows:repeat(3, 96px); gap:12px; justify-content:center; margin:1.5rem 0 1rem; }
   .wifi-btn { display:flex; flex-direction:column; align-items:center; justify-content:center; gap:4px; border-radius:14px; cursor:pointer;
               border:1px solid var(--border-color); background:var(--bg-card-hover); color:var(--text-main); font-weight:700; font-size:.85rem;
-              transition:transform .08s, background-color .15s, border-color .15s; user-select:none;
-              -webkit-user-select:none; -webkit-touch-callout:none; touch-action:none; }
+              transition:transform .08s, background-color .15s, border-color .15s; user-select:none; }
   .wifi-btn svg { width:32px; height:32px; }
   .wifi-btn small { font-size:.7rem; font-weight:400; color:var(--text-dim); }
   .wifi-btn:hover:not(:disabled) { border-color:var(--primary); color:var(--primary); }
@@ -98,7 +96,7 @@
     </form>
 
     {% if habilitado %}
-      <div id="wifi-aviso" role="status">{% if mision.robot.conectado %}Mantén presionado para moverte; suelta para parar.{% else %}Sin enlace con el robot: solo puedes usar ALTO.{% endif %}</div>
+      <div id="wifi-aviso" role="status">{% if mision.robot.conectado %}Cada toque mueve el robot medio segundo.{% else %}Sin enlace con el robot: solo puedes usar ALTO.{% endif %}</div>
     {% else %}
       <div class="ares-alert ares-alert-error" role="status">Control no habilitado. {{ motivo }}</div>
     {% endif %}
@@ -116,11 +114,7 @@
 {% block extra_scripts %}
 {% if habilitado %}
 <script>
-// [MODIFICADO] Control continuo: mientras el botón o la flecha sigue presionado, la orden se
-// repite cada 250 ms (cada una dura 700 ms en el robot). Al soltar se envía "parar".
-// Si dejan de llegar órdenes (se cae la red, se cierra la pestaña), el robot se detiene solo.
 (function () {
-  const REPETIR_MS = 250;
   const form = document.getElementById('wifi-form');
   const csrf = form.querySelector('input[name="csrfmiddlewaretoken"]').value;
   const aviso = document.getElementById('wifi-aviso');
@@ -132,70 +126,42 @@
   const nombres = {avanzar:'Adelante', girar_izquierda:'Izquierda', parar:'Alto', girar_derecha:'Derecha', retroceder:'Reversa'};
   const estados = {pendiente:['pendiente','badge-pendiente'], aceptada:['aceptada por el robot','badge-aceptada'],
                    rechazada:['rechazada','badge-rechazada'], vencida:['vencida','badge-vencida'], desconocida:['sin confirmar','badge-vencida']};
-  const AYUDA = 'Mantén presionado para moverte; suelta para parar.';
   let conectado = form.dataset.conectado === '1';
-  let activa = null;        // acción que se mantiene presionada
-  let temporizador = null;  // repetición mientras se mantiene presionado
-  let enVuelo = false;      // evita amontonar peticiones si la red va lenta
-  let ultimoAviso = '';
-
-  function boton(accion) { return form.querySelector('button[data-accion="' + accion + '"]'); }
+  let enviando = false;
 
   function aplicarEnlace() {
-    movimiento.forEach(b => b.disabled = !conectado);
-    alto.disabled = false;
+    movimiento.forEach(b => b.disabled = enviando || !conectado);
+    alto.disabled = enviando;
     enlace.className = 'badge ' + (conectado ? 'badge-en_curso' : 'badge-pendiente');
     enlaceTexto.textContent = conectado ? 'Robot conectado' : 'Robot sin enlace';
   }
 
   function avisar(texto, color) {
-    if (texto === ultimoAviso) return;
-    ultimoAviso = texto;
     aviso.textContent = texto;
     aviso.style.color = color || 'var(--text-muted)';
   }
 
-  async function mandar(accion) {
-    if (enVuelo && accion !== 'parar') return;   // "parar" nunca se salta
-    enVuelo = true;
+  function pulsar(boton) {
+    boton.classList.add('pulsado');
+    setTimeout(() => boton.classList.remove('pulsado'), 180);
+  }
+
+  async function enviar(boton) {
+    if (boton.disabled) return;
+    pulsar(boton);
+    const accion = boton.dataset.accion;
+    enviando = true; aplicarEnlace();
     const datos = new FormData();
     datos.append('accion', accion);
     try {
       const resp = await fetch(form.dataset.ordenUrl, {method:'POST', body:datos, headers:{'X-CSRFToken':csrf}, credentials:'same-origin'});
       const json = await resp.json().catch(() => ({ok:false, mensaje:'Acceso denegado o sesión expirada.'}));
-      if (json.ok) {
-        avisar(accion === 'parar' ? 'Alto enviado.' : nombres[accion] + ': moviéndose mientras mantienes presionado.', '#34D399');
-      } else {
-        avisar(nombres[accion] + ': ' + json.mensaje, '#F87171');
-        if (accion !== 'parar') soltar(false);   // no repetir una orden rechazada
-      }
+      avisar(nombres[accion] + ': ' + json.mensaje, json.ok ? '#34D399' : '#F87171');
     } catch (e) {
       avisar('No se pudo contactar al servidor ARES.', '#F87171');
-      if (accion !== 'parar') soltar(false);
     } finally {
-      enVuelo = false;
+      enviando = false; aplicarEnlace(); actualizar();
     }
-  }
-
-  function presionar(accion) {
-    if (accion === 'parar') { soltar(false); boton('parar').classList.add('pulsado');
-                              setTimeout(() => boton('parar').classList.remove('pulsado'), 180);
-                              mandar('parar'); return; }
-    const b = boton(accion);
-    if (!b || b.disabled || activa === accion) return;
-    soltar(false);
-    activa = accion;
-    b.classList.add('pulsado');
-    mandar(accion);
-    temporizador = setInterval(() => mandar(accion), REPETIR_MS);
-  }
-
-  function soltar(enviarAlto) {
-    const habia = activa !== null;
-    if (temporizador) { clearInterval(temporizador); temporizador = null; }
-    if (activa) boton(activa).classList.remove('pulsado');
-    activa = null;
-    if (enviarAlto && habia) mandar('parar');
   }
 
   async function actualizar() {
@@ -205,8 +171,7 @@
       const json = await resp.json();
       if (json.conectado !== conectado) {
         conectado = json.conectado;
-        if (!conectado) soltar(true);
-        avisar(conectado ? AYUDA : 'Sin enlace con el robot: solo puedes usar ALTO.');
+        avisar(conectado ? 'Cada toque mueve el robot medio segundo.' : 'Sin enlace con el robot: solo puedes usar ALTO.');
       }
       aplicarEnlace();
       if (json.ultima) {
@@ -218,39 +183,15 @@
     } catch (e) { /* se reintenta en el siguiente ciclo */ }
   }
 
-  // Mouse y pantalla táctil: presionar = moverse, soltar = parar
-  form.querySelectorAll('button[data-accion]').forEach(b => {
-    b.addEventListener('pointerdown', (ev) => {
-      ev.preventDefault();
-      if (b.setPointerCapture) b.setPointerCapture(ev.pointerId);
-      presionar(b.dataset.accion);
-    });
-    const fin = () => { if (activa === b.dataset.accion) soltar(true); };
-    b.addEventListener('pointerup', fin);
-    b.addEventListener('pointercancel', fin);
-    b.addEventListener('lostpointercapture', fin);
-    b.addEventListener('contextmenu', (ev) => ev.preventDefault());
-  });
-
-  // Teclado: flechas mantenidas = moverse; al soltarlas = parar. Espacio = ALTO.
+  form.querySelectorAll('button[data-accion]').forEach(b => b.addEventListener('click', () => enviar(b)));
   const teclas = {ArrowUp:'avanzar', ArrowDown:'retroceder', ArrowLeft:'girar_izquierda', ArrowRight:'girar_derecha', ' ':'parar'};
   document.addEventListener('keydown', (ev) => {
     const accion = teclas[ev.key];
-    if (!accion) return;
+    if (!accion || ev.repeat) return;
     ev.preventDefault();
-    if (ev.repeat) return;               // la repetición la hace el temporizador
-    presionar(accion);
-  });
-  document.addEventListener('keyup', (ev) => {
-    const accion = teclas[ev.key];
-    if (accion && accion === activa) { ev.preventDefault(); soltar(true); }
+    enviar(form.querySelector('button[data-accion="' + accion + '"]'));
   });
 
-  // Si se cambia de ventana o de pestaña, el robot se detiene
-  window.addEventListener('blur', () => soltar(true));
-  document.addEventListener('visibilitychange', () => { if (document.hidden) soltar(true); });
-
-  aplicarEnlace();
   actualizar();
   setInterval(actualizar, 1500);
 })();
