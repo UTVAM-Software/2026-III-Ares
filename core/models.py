@@ -1,6 +1,4 @@
 import uuid
-import hashlib
-from django.core.cache import cache
 from django.db import models, transaction
 from django.core.exceptions import ValidationError
 from django.core.validators import MinValueValidator, MaxValueValidator
@@ -33,20 +31,7 @@ class Robot(models.Model):
         self.credencial = make_password(raw)
 
     def check_credential(self, raw):
-        # [MODIFICADO] La credencial se sigue guardando con hash lento (PBKDF2). Para que el robot
-        # pueda consultar varias veces por segundo, un acierto se recuerda 5 minutos en la memoria
-        # del servidor. La llave del caché no contiene el token en claro y depende del hash
-        # guardado: al cambiar la credencial deja de valer. Los intentos fallidos no se recuerdan
-        # (siguen siendo lentos) y la desactivación del robot se revisa siempre.
-        if not (self.activo and raw and self.credencial):
-            return False
-        key='robot-cred:'+hashlib.sha256(f'{self.pk}|{self.credencial}|{raw}'.encode()).hexdigest()
-        if cache.get(key):
-            return True
-        valid=check_password(raw, self.credencial)
-        if valid:
-            cache.set(key, True, 300)
-        return valid
+        return bool(self.activo and raw and check_password(raw, self.credencial))
 
     @property
     def conectado(self):
