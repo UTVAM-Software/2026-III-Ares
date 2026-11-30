@@ -55,8 +55,11 @@ def poll(request,robot,data):
         pending.update(resultado='rechazada')
         return JsonResponse({'ordenes':[],'estado':'sin_operador_activo'})
     pending.exclude(asignacion__usuario_id=mission.operador_responsable_id).update(resultado='rechazada')
-    order=pending.order_by('secuencia').first()
+    # [MODIFICADO] Control continuo: se entrega la orden MÁS RECIENTE; las anteriores que el
+    # robot no alcanzó a recoger quedan vencidas para no ejecutar movimientos atrasados.
+    order=pending.order_by('-secuencia').first()
     if not order: return JsonResponse({'ordenes':[],'estado':'conectado'})
+    pending.exclude(pk=order.pk).update(resultado='vencida')
     order.enviada_en=now; order.save(update_fields=['enviada_en'])
     return JsonResponse({'ordenes':[{'id':str(order.pk),'mision':str(mission.pk),'secuencia':order.secuencia,'accion':order.accion,'duracion_ms':order.duracion_ms,'vencimiento':order.vencimiento.isoformat()}],'estado':'conectado'})
 

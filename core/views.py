@@ -311,6 +311,11 @@ class ControlWifiView(AresLoginRequiredMixin,View):
             else: motivo='No hay una misión en curso.'
         return render(request,'core/control_wifi.html',{'mision':mision,'habilitado':habilitado,'motivo':motivo})
 
+# [MODIFICADO] Control continuo: mientras se mantiene presionado un botón la página repite
+# la orden; cada una dura poco y vence pronto, así el robot se detiene solo si dejan de llegar.
+WIFI_DURACION_MS=700
+WIFI_VIGENCIA_S=2   # [MODIFICADO] 2 s: da tiempo a confirmar en redes lentas (punto de acceso de un telefono)
+
 class ControlWifiOrdenView(AresLoginRequiredMixin,View):
     http_method_names=['post']
     def post(self,request,pk):
@@ -326,12 +331,15 @@ class ControlWifiOrdenView(AresLoginRequiredMixin,View):
             assignment=mission.asignaciones.filter(usuario_id=mission.operador_responsable_id).first()
             if not assignment: return JsonResponse({'ok':False,'mensaje':'La misión no tiene operador responsable asignado.'},status=400)
             last=Orden.objects.filter(asignacion=assignment).aggregate(last=Max('secuencia'))['last'] or 0
+            previous=Orden.objects.filter(asignacion=assignment).order_by('-secuencia').first()
             form=OrdenForm(actor=request.user,data={'asignacion':assignment.pk,'secuencia':last+1,'accion':request.POST.get('accion'),
-                'duracion_ms':500,'vencimiento':(timezone.now()+timedelta(seconds=2)).isoformat()})
+                'duracion_ms':WIFI_DURACION_MS,'vencimiento':(timezone.now()+timedelta(seconds=WIFI_VIGENCIA_S)).isoformat()})
             if form.is_valid():
                 order=form.save()
-                record(request.user,f'Orden WiFi: {order.accion}','Pendiente de confirmación',mission)
-                return JsonResponse({'ok':True,'mensaje':'Orden enviada. Esperando confirmación del robot.'})
+                # [MODIFICADO] La bitácora registra cuando CAMBIA el movimiento, no cada repetición.
+                if not previous or previous.accion!=order.accion or previous.creada_en<timezone.now()-timedelta(seconds=2):
+                    record(request.user,f'Orden WiFi: {order.accion}','Enviada',mission)
+                return JsonResponse({'ok':True,'mensaje':'Orden enviada.'})
             record(request.user,'Orden WiFi rechazada','Validación rechazada',mission)
             return JsonResponse({'ok':False,'mensaje':' '.join(error for errors in form.errors.values() for error in errors)},status=400)
 
