@@ -96,6 +96,12 @@ DATABASES = {'default': {
     'PASSWORD':os.environ.get('DB_PASSWORD',''),
     'HOST':os.environ.get('DB_HOST','localhost'),
     'PORT':os.environ.get('DB_PORT','5432'),
+    # [PRODUCCIÓN] El "Transaction pooler" de Supabase (puerto 6543) no conserva cursores del
+    # servidor entre transacciones; con DB_POOLER_TRANSACCION=1 Django no los usa.
+    'DISABLE_SERVER_SIDE_CURSORS':os.environ.get('DB_POOLER_TRANSACCION','0') == '1',
+    # [PRODUCCIÓN] DB_SSLMODE=require obliga a cifrar la conexión con Supabase. En local se
+    # mantiene 'prefer' (usa SSL si el servidor lo ofrece).
+    'OPTIONS':{'sslmode':os.environ.get('DB_SSLMODE','prefer')},
 }}
 
 
@@ -162,5 +168,11 @@ SECURE_HSTS_PRELOAD = HTTPS
 SECURE_CONTENT_TYPE_NOSNIFF = True
 SECURE_REFERRER_POLICY = 'same-origin'
 X_FRAME_OPTIONS = 'DENY'
-CSRF_TRUSTED_ORIGINS = [v for v in os.environ.get('DJANGO_CSRF_TRUSTED_ORIGINS','').split(',') if v]
+CSRF_TRUSTED_ORIGINS = [v.strip() for v in os.environ.get('DJANGO_CSRF_TRUSTED_ORIGINS','').split(',') if v.strip()]
+# [PRODUCCIÓN] Vercel atiende el HTTPS en su proxy y le pasa la petición a Django indicando el
+# protocolo original en la cabecera X-Forwarded-Proto. Solo activar (DJANGO_PROXY_HTTPS=1) detrás
+# de un proxy que reescriba esa cabecera, como Vercel; sin esto SECURE_SSL_REDIRECT causaría un
+# ciclo infinito de redirecciones.
+if os.environ.get('DJANGO_PROXY_HTTPS','0') == '1':
+    SECURE_PROXY_SSL_HEADER = ('HTTP_X_FORWARDED_PROTO','https')
 DATA_UPLOAD_MAX_MEMORY_SIZE = 65536

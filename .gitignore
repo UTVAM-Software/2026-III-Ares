@@ -14,3 +14,6 @@ backups/
 
 .venv/
 staticfiles/
+
+# [PRODUCCIÓN] configuración local de la CLI de Vercel
+.vercel/

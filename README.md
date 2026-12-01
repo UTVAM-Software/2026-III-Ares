@@ -60,6 +60,42 @@ Copy-Item .env.example .env
 
 No reemplazar un `.env` ya configurado. `setup_ares` no crea contraseñas conocidas ni restablece cuentas existentes. Crear un administrador nuevo, solo si es necesario, con `manage.py createsuperuser`; después vincularle un perfil ARES desde la aplicación. Un superusuario puede entrar a la administración sin perfil; necesita perfil para crear misiones.
 
+## Producción: Vercel + Supabase
+
+Vercel ejecuta Django (detecta `manage.py` y `WSGI_APPLICATION`; no requiere `vercel.json`) y publica `/static/` en su CDN tras ejecutar `collectstatic` automáticamente. Vercel no guarda datos ni archivos: la base de datos es PostgreSQL en Supabase. ARES no almacena archivos subidos, por lo que no necesita otro servicio de almacenamiento.
+
+**1. Supabase.** Crear el proyecto en la región East US (North Virginia) y guardar la contraseña de la base fuera del repositorio. En *Integrations → Data API* desactivar *Enable Data API* (ARES se conecta directo por PostgreSQL y no la usa). En *Connect* copiar los datos del *Session pooler* (puerto 5432) y del *Transaction pooler* (puerto 6543).
+
+**2. Crear tablas en Supabase desde una computadora** (Session pooler; variables solo en la sesión de PowerShell, no en archivos):
+```powershell
+$env:DB_HOST="aws-<n>-<region>.pooler.supabase.com"; $env:DB_PORT="5432"
+$env:DB_NAME="postgres"; $env:DB_USER="postgres.<ref>"; $env:DB_SSLMODE="require"
+$s = Read-Host "Contrasena de Supabase" -AsSecureString
+$env:DB_PASSWORD = [Runtime.InteropServices.Marshal]::PtrToStringAuto([Runtime.InteropServices.Marshal]::SecureStringToBSTR($s))
+python manage.py migrate
+python manage.py setup_ares
+python manage.py createsuperuser
+```
+Cerrar la ventana al terminar. Las variables de entorno tienen prioridad sobre `.env`.
+
+**3. Vercel.** *Add New → Project → Import* de este repositorio. Antes de desplegar, en *Environment Variables* (entorno Production):
+
+| Variable | Valor |
+|---|---|
+| `DJANGO_SECRET_KEY` | nueva y distinta a la local: `python -c "import secrets; print(secrets.token_urlsafe(50))"` |
+| `DJANGO_DEBUG` / `DJANGO_HTTPS` / `DJANGO_PROXY_HTTPS` | `0` / `1` / `1` |
+| `DJANGO_ALLOWED_HOSTS` | `<proyecto>.vercel.app` |
+| `DJANGO_CSRF_TRUSTED_ORIGINS` | `https://<proyecto>.vercel.app` |
+| `DB_NAME` / `DB_USER` / `DB_PASSWORD` | `postgres` / `postgres.<ref>` / contraseña de Supabase |
+| `DB_HOST` / `DB_PORT` | host del Transaction pooler / `6543` |
+| `DB_SSLMODE` / `DB_POOLER_TRANSACCION` | `require` / `1` |
+
+Después de cambiar variables se debe volver a desplegar (*Deployments → ⋯ → Redeploy*). Cada merge a `main` publica una nueva versión.
+
+Qué hace cada ajuste: `DB_SSLMODE=require` cifra la conexión con Supabase; `DB_POOLER_TRANSACCION=1` desactiva los cursores del servidor que el Transaction pooler no admite; `DJANGO_PROXY_HTTPS=1` hace que Django reconozca el HTTPS que atiende el proxy de Vercel (sin él, la redirección a HTTPS no termina). Activar `DJANGO_PROXY_HTTPS` solo detrás de un proxy que reescriba `X-Forwarded-Proto`.
+
+El robot no se conecta a esta versión: consulta varias veces por segundo y agotaría el límite de invocaciones del plan gratuito de Vercel; además el firmware actual usa HTTP. Sigue operando con ARES ejecutándose en la red local.
+
 ## Demostración de la entrega 03-B
 
 El robot todavía no está conectado. La batería de demostración y el plano son elementos visuales; la cámara muestra sin señal. No se presentan como mediciones reales. Login/logout, permisos y CRUD se evalúan con datos guardados en PostgreSQL y pueden demostrarse sin hardware. Las lecturas manuales se identifican como simuladas y validan el rango de su unidad.
